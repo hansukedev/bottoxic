@@ -1,9 +1,10 @@
 import sys
 import os
-import time  # <--- Cần thêm thư viện time
+import time  
 from PyQt5.QtWidgets import QApplication, QLabel, QMainWindow, QToolTip
 from PyQt5.QtCore import Qt, QPoint, QThread, QTimer 
 from PyQt5.QtGui import QPixmap, QFont
+from ai_brain import ask_ai  
 
 from watcher import WatcherThread
 from analyzer import scan_code
@@ -50,42 +51,50 @@ class DesktopPet(QMainWindow):
         self.thread.start()
 
     def react_to_change(self, file_path):
-        # 1. KIỂM TRA HỒI CHIÊU (DEBOUNCE)
-        # Nếu sự kiện này xảy ra quá gần sự kiện trước (< 2 giây) -> Bỏ qua
         current_time = time.time()
         if current_time - self.last_trigger_time < 2.0:
             return
-        
-        # Cập nhật thời gian kích hoạt mới
         self.last_trigger_time = current_time
 
         print(f"Đang soi code: {file_path}")
-        errors = scan_code(file_path)
         
-        # Reset lại hàng đợi cũ để tránh bị chồng chéo
+        # 1. Quét lỗi cơ bản (Offline - Nhanh)
+        basic_errors = scan_code(file_path)
         self.error_queue = []
-        
-        if errors:
-            # Chuyển mặt sang chế độ "Cực căng"
-            self.label.setPixmap(self.pixmap_angry)
+
+        # Chuyển mặt sang chế độ phán xét
+        self.label.setPixmap(self.pixmap_angry)
+
+        if basic_errors:
+            # Nếu có lỗi ngớ ngẩn (tên biến, viết hoa...), chửi luôn không cần AI
+            print("=> Phát hiện lỗi cơ bản.")
+            self.error_queue = basic_errors[:3]
             self.is_scolding = True
-            
-            # Nạp danh sách lỗi mới (Lấy tối đa 3 lỗi)
-            self.error_queue = errors[:3]
-            
-            if len(errors) > 3:
-                self.error_queue.append(f"Và còn {len(errors)-3} lỗi nữa. Sửa mệt nghỉ nhé!")
-            
-            # Bắt đầu chuỗi chửi
             self.process_next_error()
             
         else:
-            # Nếu code sạch -> Về mặt hiền
-            self.calm_down()
-            # Khen một câu
-            QToolTip.setFont(QFont('SansSerif', 10))
-            QToolTip.showText(self.mapToGlobal(QPoint(0, -60)), "Code sạch đấy. Duyệt!", self)
-
+            # 2. Nếu code sạch cú pháp -> Dùng AI soi logic (Online - Chậm hơn chút)
+            print("=> Cú pháp ổn. Đang gọi AI để soi mói...")
+            
+            # Đọc nội dung file để gửi cho AI
+            try:
+                with open(file_path, "r", encoding="utf-8") as f:
+                    content = f.read()
+                
+                if not content.strip():
+                    return # File rỗng thì thôi
+                
+                # Gọi AI (Hàm này sẽ mất khoảng 1-2 giây)
+                ai_comment = ask_ai(content)
+                
+                # AI trả lời xong, ném vào hàng đợi để Bot nói
+                self.error_queue.append(ai_comment)
+                self.is_scolding = True
+                self.process_next_error()
+                
+            except Exception as e:
+                print(f"Lỗi đọc file: {e}")
+                self.calm_down()
     def process_next_error(self):
         """Hàm đệ quy để hiện từng lỗi một"""
         
